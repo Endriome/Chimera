@@ -80,6 +80,7 @@ route('delete','/api/files/:id',auth,async req=>{const f=await file(req);if(f.us
 route('post','/api/files/:id/review',auth,async req=>{const f=await file(req),stars=+req.body.stars,text=String(req.body.text||'').trim().slice(0,600);
  if(f.user_id===req.me.id&&!req.me.is_admin)fail('You cannot review your own file.');if(![1,2,3,4,5].includes(stars)||!text)fail('Pick 1 to 5 stars and write a short review.');
  await q('INSERT INTO reviews(user_id,file_id,stars,body) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,file_id) DO UPDATE SET stars=$3,body=$4',[req.me.id,f.id,stars,text])});
+route('delete','/api/files/:id/review/:user',auth,async req=>{admin(req);await q('DELETE FROM reviews WHERE file_id=$1 AND user_id=$2',[+req.params.id|0,+req.params.user|0])});
 route('post','/api/files/:id/comment',auth,async req=>{const f=await file(req),text=String(req.body.text||'').trim().slice(0,1000);if(!text)fail('Write a comment.');await q('INSERT INTO comments(user_id,file_id,body) VALUES($1,$2,$3)',[req.me.id,f.id,text])});
 
 route('get','/api/avatar/:id',async(req,res)=>{const u=await one('SELECT username,pfp FROM users WHERE id=$1',[+req.params.id|0]);res.set('Cache-Control','no-cache');
@@ -88,7 +89,7 @@ route('get','/api/avatar/:id',async(req,res)=>{const u=await one('SELECT usernam
 route('get','/api/stats',async()=>({...await one('SELECT (SELECT count(*)::int FROM users) AS members,(SELECT count(*)::int FROM files) AS files,(SELECT coalesce(sum(downloads),0)::int FROM files) AS downloads'),cats:Object.fromEntries((await q('SELECT cat,count(*)::int AS n FROM files GROUP BY cat')).map(r=>[r.cat,r.n]))}));
 route('get','/api/users',async()=>(await q(`SELECT u.*,${VER} AS ok FROM users u ORDER BY u.id`)).map(pub));
 route('get','/api/users/:id',async({params,me})=>{const u=await one(`SELECT u.*,${VER} AS ok FROM users u WHERE id=$1`,[+params.id|0])||fail('Account not found.',404);
- return{...pub(u),comments:await q(`SELECT c.body,f.id AS file_id,f.name FROM comments c JOIN files f ON f.id=c.file_id JOIN users o ON o.id=f.user_id WHERE c.user_id=$1 AND (NOT o.private_files OR o.id=$2 OR $3::bool) ORDER BY c.created DESC`,[u.id,me?.id||0,!!me?.is_admin])}});
+ return{...pub(u),joined:u.created,comments:await q(`SELECT c.body,f.id AS file_id,f.name FROM comments c JOIN files f ON f.id=c.file_id JOIN users o ON o.id=f.user_id WHERE c.user_id=$1 AND (NOT o.private_files OR o.id=$2 OR $3::bool) ORDER BY c.created DESC`,[u.id,me?.id||0,!!me?.is_admin])}});
 async function target(req){admin(req);const u=await one('SELECT * FROM users WHERE id=$1',[+req.params.id|0]);if(!u||u.is_owner)fail('That account cannot be changed.');return u}
 route('delete','/api/users/:id',async req=>{await q('DELETE FROM users WHERE id=$1',[(await target(req)).id])});
 route('post','/api/users/:id/:act',async req=>{const u=await target(req),col={admin:'is_admin',verify:'verified'}[req.params.act]||fail('Unknown action.');await q(`UPDATE users SET ${col}=true WHERE id=$1`,[u.id])});

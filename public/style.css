@@ -30,3 +30,6 @@ dialog{background:var(--card);color:var(--text);border:2px solid var(--or);borde
 #intro{position:fixed;inset:0;z-index:999;background:#000;display:grid;place-items:center}#intro img{width:min(80vw,80vh,560px);opacity:0}
 #intro.go img{animation:logo 2.8s ease forwards}#intro.go{animation:leave .9s ease 2.8s forwards}
 @keyframes logo{35%,70%{opacity:1}100%{opacity:0}}@keyframes leave{to{opacity:0;visibility:hidden}}
+.ico{width:1em;height:1em;vertical-align:-.12em}.art em{position:absolute;bottom:8px;left:10px;font:800 .72rem/1.6 system-ui;text-transform:uppercase;background:#0007;padding:0 8px;border-radius:6px}
+.big,.tiles span,.art>.ico{color:var(--or)}main h2{margin-top:30px}main .panel h2{margin-top:0}.steps b{font-size:2rem;color:var(--gr)}.steps h3{margin:4px 0}
+.card{box-shadow:0 10px 30px #0004}.art{background-image:repeating-linear-gradient(135deg,#ffffff0a 0 2px,transparent 2px 14px),linear-gradient(135deg,#f5a65b55,#5fbf7a22)}
