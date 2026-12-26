@@ -67,6 +67,9 @@ const views={
   onSubmit('#c',async v=>{await api(`/files/${id}/comment`,'POST',v);render()})},
  async upload(){if(!me?.verified){main.innerHTML='<h1>Uploads are locked</h1><p>Get verified by an admin, wait until your account is a week old, or download, review and comment on 20 files.</p>';return}
   main.innerHTML=`<h1>Upload a file</h1><form class="box" id="u">${field('Name','name')}<label>Group${select('cat',CATS.map(c=>[c,cap(c)]))}</label>${field('File (25 MB max)','file','file')}<label>Description<textarea name="description" required></textarea></label>${field('Tags, separated by commas','tags')}<button>Upload</button></form>`;
+  const types=await api('/types'),sel=$('#u [name=cat]'),note=document.createElement('p');note.className='meta';sel.closest('label').after(note);
+  const show=()=>note.textContent=`Allowed ${cap(sel.value)} file types: ${types[sel.value].map(x=>'.'+x).join(', ')}`;sel.onchange=show;show();
+  main.insertAdjacentHTML('beforeend',`<section class="panel"><h2>File types by group</h2><dl>${CATS.map(c=>`<dt>${cap(c)}</dt><dd>${types[c].map(x=>'.'+x).join(', ')}</dd>`).join('')}</dl></section>`);
   onSubmit('#u',async(v,f)=>{const d=new FormData(f);const r=await api('/files','POST',d);go('#/file/'+r.id)})},
  async account(){if(me)return views.user(me.id);
   main.innerHTML=`<h1>Log in</h1><form class="box" id="l">${field('Username, email or phone','id')}${field('Password','password','password')}<button>Log in</button></form>

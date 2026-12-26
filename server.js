@@ -86,6 +86,7 @@ route('post','/api/files/:id/comment',auth,async req=>{const f=await file(req),t
 route('get','/api/avatar/:id',async(req,res)=>{const u=await one('SELECT username,pfp FROM users WHERE id=$1',[+req.params.id|0]);res.set('Cache-Control','no-cache');
  if(u?.pfp){const[h,d]=u.pfp.split(',');return void res.type(h.includes('png')?'png':'jpeg').send(Buffer.from(d,'base64'))}
  res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#5fbf7a"/><text x="32" y="43" font-size="32" font-family="sans-serif" font-weight="bold" text-anchor="middle" fill="#14201a">${(u?.username[0]||'?').toUpperCase()}</text></svg>`)});
+route('get','/api/types',async()=>TYPES);
 route('get','/api/stats',async()=>({...await one('SELECT (SELECT count(*)::int FROM users) AS members,(SELECT count(*)::int FROM files) AS files,(SELECT coalesce(sum(downloads),0)::int FROM files) AS downloads'),cats:Object.fromEntries((await q('SELECT cat,count(*)::int AS n FROM files GROUP BY cat')).map(r=>[r.cat,r.n]))}));
 route('get','/api/users',async()=>(await q(`SELECT u.*,${VER} AS ok FROM users u ORDER BY u.id`)).map(pub));
 route('get','/api/users/:id',async({params,me})=>{const u=await one(`SELECT u.*,${VER} AS ok FROM users u WHERE id=$1`,[+params.id|0])||fail('Account not found.',404);
