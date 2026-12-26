@@ -1,0 +1,21 @@
+:root{color-scheme:dark;--bg:#1d1f20;--card:#282b2c;--line:#3b4041;--text:#f0ede8;--mute:#a7aba8;--or:#f5a65b;--gr:#5fbf7a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:12px 4vw;border-bottom:3px solid var(--or);background:var(--card)}
+.brand{display:flex;gap:10px;align-items:center;font-size:1.7rem;font-weight:800;color:var(--text)}.brand img{width:46px;border-radius:12px}
+nav{display:flex;flex-wrap:wrap;gap:6px}#user{margin-left:auto}nav a{padding:6px 14px;border-radius:99px;color:var(--text)}nav a:hover{background:var(--line)}nav a.on{background:var(--gr);color:#14201a}
+a{color:var(--or);text-decoration:none}main{max-width:1000px;margin:auto;padding:28px 4vw}h1{font-size:2.3rem;line-height:1.1}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;max-width:100%}
+button{background:var(--or);color:#24170b;border:0;font-weight:800;cursor:pointer}button.alt{background:var(--gr)}:focus-visible{outline:2px solid var(--gr);outline-offset:2px}
+form.box{display:grid;gap:12px;max-width:520px}label{display:grid;gap:4px;color:var(--mute)}label.check{display:flex;gap:8px;align-items:center}textarea{min-height:100px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--card);border-left:4px solid var(--gr);border-radius:8px;padding:14px 18px;margin:10px 0}
+.row p{margin:0;color:var(--mute);overflow-wrap:anywhere}.badge{background:var(--gr);color:#14201a;border-radius:6px;padding:0 8px;font-size:.8rem;margin-left:8px}
+.pfp{width:96px;height:96px;border-radius:50%;object-fit:cover}.pre{white-space:pre-wrap;overflow-wrap:anywhere}
+dialog{background:var(--card);color:var(--text);border:2px solid var(--or);border-radius:14px;max-width:600px;width:92%}
+#toast{position:fixed;bottom:20px;left:50%;translate:-50%;background:var(--or);color:#24170b;padding:10px 18px;border-radius:8px}#toast:empty{display:none}
+#intro{position:fixed;inset:0;z-index:999;background:#000;display:grid;place-items:center}
+#intro img{width:min(80vw,80vh,560px);opacity:0}
+#intro.go img{animation:logo 2.8s ease forwards}
+#intro.go{animation:leave .9s ease 2.8s forwards}
+@keyframes logo{35%,70%{opacity:1}100%{opacity:0}}
+@keyframes leave{to{opacity:0;visibility:hidden}}
