@@ -78,10 +78,14 @@ route('get','/api/files/:id/download',auth,async(req,res)=>{const f=await canGet
  res.attachment(f.filename);res.set({'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'});res.send(data)});
 route('delete','/api/files/:id',auth,async req=>{const f=await file(req);if(f.user_id!==req.me.id)admin(req);await q('DELETE FROM files WHERE id=$1',[f.id])});
 route('post','/api/files/:id/review',auth,async req=>{const f=await file(req),stars=+req.body.stars,text=String(req.body.text||'').trim().slice(0,600);
- if(f.user_id===req.me.id)fail('You cannot review your own file.');if(![1,2,3,4,5].includes(stars)||!text)fail('Pick 1 to 5 stars and write a short review.');
+ if(f.user_id===req.me.id&&!req.me.is_admin)fail('You cannot review your own file.');if(![1,2,3,4,5].includes(stars)||!text)fail('Pick 1 to 5 stars and write a short review.');
  await q('INSERT INTO reviews(user_id,file_id,stars,body) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,file_id) DO UPDATE SET stars=$3,body=$4',[req.me.id,f.id,stars,text])});
 route('post','/api/files/:id/comment',auth,async req=>{const f=await file(req),text=String(req.body.text||'').trim().slice(0,1000);if(!text)fail('Write a comment.');await q('INSERT INTO comments(user_id,file_id,body) VALUES($1,$2,$3)',[req.me.id,f.id,text])});
 
+route('get','/api/avatar/:id',async(req,res)=>{const u=await one('SELECT username,pfp FROM users WHERE id=$1',[+req.params.id|0]);res.set('Cache-Control','no-cache');
+ if(u?.pfp){const[h,d]=u.pfp.split(',');return void res.type(h.includes('png')?'png':'jpeg').send(Buffer.from(d,'base64'))}
+ res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#5fbf7a"/><text x="32" y="43" font-size="32" font-family="sans-serif" font-weight="bold" text-anchor="middle" fill="#14201a">${(u?.username[0]||'?').toUpperCase()}</text></svg>`)});
+route('get','/api/stats',async()=>({...await one('SELECT (SELECT count(*)::int FROM users) AS members,(SELECT count(*)::int FROM files) AS files,(SELECT coalesce(sum(downloads),0)::int FROM files) AS downloads'),cats:Object.fromEntries((await q('SELECT cat,count(*)::int AS n FROM files GROUP BY cat')).map(r=>[r.cat,r.n]))}));
 route('get','/api/users',async()=>(await q(`SELECT u.*,${VER} AS ok FROM users u ORDER BY u.id`)).map(pub));
 route('get','/api/users/:id',async({params,me})=>{const u=await one(`SELECT u.*,${VER} AS ok FROM users u WHERE id=$1`,[+params.id|0])||fail('Account not found.',404);
  return{...pub(u),comments:await q(`SELECT c.body,f.id AS file_id,f.name FROM comments c JOIN files f ON f.id=c.file_id JOIN users o ON o.id=f.user_id WHERE c.user_id=$1 AND (NOT o.private_files OR o.id=$2 OR $3::bool) ORDER BY c.created DESC`,[u.id,me?.id||0,!!me?.is_admin])}});
