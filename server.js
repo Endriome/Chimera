@@ -49,12 +49,18 @@ route('put','/api/tos',async req=>{if(!req.me?.is_owner)fail('Only Chimera can e
  const t=await one('INSERT INTO tos(body) VALUES($1) RETURNING version',[body]);await q('UPDATE users SET tos=$1 WHERE id=$2',[t.version,req.me.id])});
 route('post','/api/tos/agree',auth,async req=>{const t=await tos();if(req.body.version!==t.version)fail('The Terms just changed. Reload and read them again.');await q('UPDATE users SET tos=$1 WHERE id=$2',[t.version,req.me.id])});
 
-const LIST=`SELECT f.id,f.cat,f.name,f.description,f.tags,f.filename,f.size,f.created,f.clicks,f.downloads,f.user_id,u.username,
+// A project (row in "files") holds one or more files (rows in "parts"). Uploads from before v1.5 keep their single file
+// inside the project row until the owner first changes it; everything below reads both kinds.
+const LIST=`SELECT f.id,f.cat,f.name,f.description,f.tags,f.private,f.changed,f.created,
+ coalesce((SELECT filename FROM parts WHERE file_id=f.id ORDER BY id LIMIT 1),f.filename) AS filename,
+ coalesce((SELECT sum(size)::float FROM parts WHERE file_id=f.id),f.size) AS size,
+ greatest((SELECT count(*)::int FROM parts WHERE file_id=f.id),1) AS parts,f.clicks,f.downloads,f.user_id,u.username,
  (SELECT avg(stars)::float FROM reviews WHERE file_id=f.id) AS rating,(SELECT count(*)::int FROM reviews WHERE file_id=f.id) AS reviews,
  (SELECT count(*)::int FROM comments WHERE file_id=f.id) AS comments,
- EXISTS(SELECT 1 FROM reviews r JOIN users a ON a.id=r.user_id WHERE r.file_id=f.id AND a.is_admin) AS rated FROM files f JOIN users u ON u.id=f.user_id`;
-const seen=(me,p)=>{p.push(me?.id||0,!!me?.is_admin);return`(NOT u.private_files OR u.id=$${p.length-1} OR $${p.length}::bool)`};
+ EXISTS(SELECT 1 FROM reviews r JOIN users a ON a.id=r.user_id WHERE r.file_id=f.id AND a.is_admin AND r.created>=coalesce(f.changed,'-infinity')) AS rated FROM files f JOIN users u ON u.id=f.user_id`;
+const seen=(me,p)=>{p.push(me?.id||0,!!me?.is_admin);return`((NOT u.private_files AND NOT f.private) OR u.id=$${p.length-1} OR $${p.length}::bool)`};
 async function file(req){const p=[Number(req.params.id)|0];return await one(`${LIST} WHERE f.id=$1 AND ${seen(req.me,p)}`,p)||fail('File not found.',404)}
+const partsOf=async id=>{const l=await q('SELECT id,filename,size,created FROM parts WHERE file_id=$1 ORDER BY id',[id]);return l.length?l:q('SELECT 0 AS id,filename,size,created FROM files WHERE id=$1',[id])};
 route('get','/api/files',async({me,query:s})=>{const p=[],w=[seen(me,p)],add=(sql,v)=>{p.push(v);w.push(sql.replaceAll('?','$'+p.length))};
  if(TYPES[s.cat])add('f.cat=?',s.cat);if(s.q)add("strpos(lower(f.name||' '||f.description||' '||f.tags),lower(?))>0",String(s.q));
  if(s.creator)add('strpos(lower(u.username),lower(?))>0',String(s.creator));if(+s.user)add('f.user_id=?',+s.user);
@@ -63,34 +69,58 @@ route('get','/api/files',async({me,query:s})=>{const p=[],w=[seen(me,p)],add=(sq
  order.push(s.age==='old'?'created ASC':'created DESC');
  // subquery so computed columns can be used in ORDER BY expressions
  return q(`SELECT * FROM (${LIST} WHERE ${w.join(' AND ')}) x ORDER BY ${order} LIMIT 200`,p)});
-route('get','/api/files/:id',async req=>{const f=await file(req);await q('UPDATE files SET clicks=clicks+1 WHERE id=$1',[f.id]);
+route('get','/api/files/:id',async req=>{const f=await file(req);if(!req.query.quiet)await q('UPDATE files SET clicks=clicks+1 WHERE id=$1',[f.id]);
  const list=t=>q(`SELECT x.*,u.username,u.is_admin FROM ${t} x JOIN users u ON u.id=x.user_id WHERE file_id=$1 ORDER BY x.created DESC`,[f.id]);
- return{...f,reviewList:await list('reviews'),commentList:await list('comments')}});
-route('post','/api/files',auth,async(req,res,)=>{if(!req.me.ok)fail('Your account is not verified yet.',403);await agreed(req.me);
- await new Promise((ok,no)=>up.single('file')(req,res,e=>e?no(Object.assign(e,{status:400})):ok()));
- const{cat,name,description,tags}=req.body,f=req.file;if(!f||!name?.trim()||!description?.trim()||!tags?.trim())fail('Name, file, description and tags are all required.');
- const ext=f.originalname.split('.').pop().toLowerCase();if(!TYPES[cat]?.includes(ext))fail(`.${ext} files are not allowed in ${cat}.`);
- return one('INSERT INTO files(user_id,cat,name,description,tags,filename,size,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',[req.me.id,cat,name.slice(0,100),description.slice(0,3000),tags.slice(0,300),f.originalname,f.size,f.buffer])});
+ return{...f,partList:await partsOf(f.id),reviewList:await list('reviews'),commentList:await list('comments')}});
+const MAXPARTS=10;
+const receive=async(req,res)=>{if(!req.me.ok)fail('Your account is not verified yet.',403);await agreed(req.me);await new Promise((ok,no)=>up.single('file')(req,res,e=>e?no(Object.assign(e,{status:400})):ok()))};
+const checkType=(f,cat)=>{if(!f)fail('Choose a file.');const ext=f.originalname.split('.').pop().toLowerCase();if(!TYPES[cat]?.includes(ext))fail(`.${ext} files are not allowed in ${cat}.`)};
+const details=b=>{const v=['name','description','tags'].map((k,i)=>String(b[k]||'').trim().slice(0,[100,3000,300][i]));if(v.some(x=>!x))fail('Name, description and tags are all required.');return v};
+route('post','/api/files',auth,async(req,res)=>{await receive(req,res);const f=req.file,cat=req.body.cat,v=details(req.body);checkType(f,cat);
+ return one(`WITH p AS (INSERT INTO files(user_id,cat,name,description,tags,filename,size,private) VALUES($1,$2,$3,$4,$5,$6,$7,$9) RETURNING id),
+ x AS (INSERT INTO parts(file_id,filename,size,data) SELECT id,$6,$7,$8 FROM p) SELECT id FROM p`,[req.me.id,cat,...v,f.originalname,f.size,f.buffer,req.body.private==='on'])});
+
+// ---- Your Projects: only the owner can change a project ----
+async function mine(req){const f=await file(req);if(f.user_id!==req.me.id)fail('This is not your project.',403);return f}
+// move a pre-v1.5 upload into "parts" in one step, so it can never be half moved
+const unpack=id=>q(`WITH m AS (UPDATE files f SET data=NULL FROM (SELECT id,filename,size,data,created FROM files WHERE id=$1 AND data IS NOT NULL FOR UPDATE) o WHERE f.id=o.id RETURNING o.*)
+ INSERT INTO parts(file_id,filename,size,data,created) SELECT id,filename,size,data,created FROM m`,[id]);
+// new contents have not been checked by an admin, so an older admin rating stops counting
+const touched=id=>q('UPDATE files SET changed=now() WHERE id=$1',[id]);
+const partId=async(req,f)=>{await unpack(f.id);const n=+req.params.part|0,p=n?await one('SELECT id FROM parts WHERE id=$1 AND file_id=$2',[n,f.id]):await one('SELECT id FROM parts WHERE file_id=$1 ORDER BY id LIMIT 1',[f.id]);return p?.id||fail('That file is no longer in the project.',404)};
+route('get','/api/projects',auth,async({me})=>q(`${LIST} WHERE f.user_id=$1 ORDER BY f.created DESC`,[me.id]));
+route('put','/api/files/:id',auth,async req=>{const f=await mine(req);await q('UPDATE files SET name=$1,description=$2,tags=$3 WHERE id=$4',[...details(req.body),f.id])});
+route('put','/api/files/:id/private',auth,async req=>{const f=await mine(req);await q('UPDATE files SET private=$1 WHERE id=$2',[!!req.body.private,f.id])});
+route('post','/api/files/:id/parts',auth,async(req,res)=>{const f=await mine(req);await receive(req,res);checkType(req.file,f.cat);await unpack(f.id);
+ if(f.parts>=MAXPARTS)fail(`A project can hold ${MAXPARTS} files.`);await q('INSERT INTO parts(file_id,filename,size,data) VALUES($1,$2,$3,$4)',[f.id,req.file.originalname,req.file.size,req.file.buffer]);await touched(f.id)});
+route('put','/api/files/:id/parts/:part',auth,async(req,res)=>{const f=await mine(req);await receive(req,res);checkType(req.file,f.cat);const id=await partId(req,f);
+ await q('UPDATE parts SET filename=$1,size=$2,data=$3,created=now() WHERE id=$4',[req.file.originalname,req.file.size,req.file.buffer,id]);await touched(f.id)});
+route('delete','/api/files/:id/parts/:part',auth,async req=>{const f=await mine(req);if(f.parts<2)fail('A project needs at least one file. Replace this one, or delete the whole project.');const id=await partId(req,f);
+ await q('DELETE FROM parts WHERE id=$1',[id])});
 async function canGet(req){await agreed(req.me);const f=await file(req);if(req.me.safety_lock&&!f.rated)fail('Safety Lock is on: only admin-rated files can be downloaded.',403);return f}
 route('get','/api/files/:id/check',auth,async req=>{await canGet(req)});
-route('get','/api/files/:id/download',auth,async(req,res)=>{const f=await canGet(req),{data}=await one('SELECT data FROM files WHERE id=$1',[f.id]);
+route('get','/api/files/:id/download',auth,async(req,res)=>{const f=await canGet(req),n=+req.query.part|0;
+ const p=await one(`SELECT filename,data FROM parts WHERE file_id=$1 ${n?'AND id=$2':''} ORDER BY id LIMIT 1`,n?[f.id,n]:[f.id])||(n?null:await one('SELECT filename,data FROM files WHERE id=$1 AND data IS NOT NULL',[f.id]));if(!p)fail('That file is no longer in the project.',404);
  await q('INSERT INTO downloads VALUES($1,$2) ON CONFLICT DO NOTHING',[req.me.id,f.id]);await q('UPDATE files SET downloads=downloads+1 WHERE id=$1',[f.id]);
- res.attachment(f.filename);res.set({'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'});res.send(data)});
+ res.attachment(p.filename);res.set({'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'});res.send(p.data)});
 route('delete','/api/files/:id',auth,async req=>{const f=await file(req);if(f.user_id!==req.me.id)admin(req);await q('DELETE FROM files WHERE id=$1',[f.id])});
 route('post','/api/files/:id/review',auth,async req=>{const f=await file(req),stars=+req.body.stars,text=String(req.body.text||'').trim().slice(0,600);
  if(f.user_id===req.me.id&&!req.me.is_admin)fail('You cannot review your own file.');if(![1,2,3,4,5].includes(stars)||!text)fail('Pick 1 to 5 stars and write a short review.');
- await q('INSERT INTO reviews(user_id,file_id,stars,body) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,file_id) DO UPDATE SET stars=$3,body=$4',[req.me.id,f.id,stars,text])});
+ await q('INSERT INTO reviews(user_id,file_id,stars,body) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,file_id) DO UPDATE SET stars=$3,body=$4,created=now()',[req.me.id,f.id,stars,text])});
 route('delete','/api/files/:id/review/:user',auth,async req=>{admin(req);await q('DELETE FROM reviews WHERE file_id=$1 AND user_id=$2',[+req.params.id|0,+req.params.user|0])});
 route('post','/api/files/:id/comment',auth,async req=>{const f=await file(req),text=String(req.body.text||'').trim().slice(0,1000);if(!text)fail('Write a comment.');await q('INSERT INTO comments(user_id,file_id,body) VALUES($1,$2,$3)',[req.me.id,f.id,text])});
+async function myComment(req){const c=await one('SELECT id,user_id FROM comments WHERE id=$1',[+req.params.id|0])||fail('That comment is gone.',404);if(c.user_id!==req.me.id)fail('This is not your comment.',403);return c.id}
+route('put','/api/comments/:id',auth,async req=>{const id=await myComment(req),text=String(req.body.text||'').trim().slice(0,1000);if(!text)fail('Write a comment.');await q('UPDATE comments SET body=$1,edited=true WHERE id=$2',[text,id])});
+route('delete','/api/comments/:id',auth,async req=>{await q('DELETE FROM comments WHERE id=$1',[await myComment(req)])});
 
 route('get','/api/avatar/:id',async(req,res)=>{const u=await one('SELECT username,pfp FROM users WHERE id=$1',[+req.params.id|0]);res.set('Cache-Control','no-cache');
  if(u?.pfp){const[h,d]=u.pfp.split(',');return void res.type(h.includes('png')?'png':'jpeg').send(Buffer.from(d,'base64'))}
  res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#5fbf7a"/><text x="32" y="43" font-size="32" font-family="sans-serif" font-weight="bold" text-anchor="middle" fill="#14201a">${(u?.username[0]||'?').toUpperCase()}</text></svg>`)});
 route('get','/api/types',async()=>TYPES);
-route('get','/api/stats',async()=>({...await one('SELECT (SELECT count(*)::int FROM users) AS members,(SELECT count(*)::int FROM files) AS files,(SELECT coalesce(sum(downloads),0)::int FROM files) AS downloads'),cats:Object.fromEntries((await q('SELECT cat,count(*)::int AS n FROM files GROUP BY cat')).map(r=>[r.cat,r.n]))}));
+route('get','/api/stats',async()=>({...await one('SELECT (SELECT count(*)::int FROM users) AS members,(SELECT count(*)::int FROM files f JOIN users u ON u.id=f.user_id WHERE NOT f.private AND NOT u.private_files) AS files,(SELECT coalesce(sum(downloads),0)::int FROM files) AS downloads'),cats:Object.fromEntries((await q('SELECT cat,count(*)::int AS n FROM files f JOIN users u ON u.id=f.user_id WHERE NOT f.private AND NOT u.private_files GROUP BY cat')).map(r=>[r.cat,r.n]))}));
 route('get','/api/users',async()=>(await q(`SELECT u.*,${VER} AS ok FROM users u ORDER BY u.id`)).map(pub));
 route('get','/api/users/:id',async({params,me})=>{const u=await one(`SELECT u.*,${VER} AS ok FROM users u WHERE id=$1`,[+params.id|0])||fail('Account not found.',404);
- return{...pub(u),joined:u.created,comments:await q(`SELECT c.body,f.id AS file_id,f.name FROM comments c JOIN files f ON f.id=c.file_id JOIN users o ON o.id=f.user_id WHERE c.user_id=$1 AND (NOT o.private_files OR o.id=$2 OR $3::bool) ORDER BY c.created DESC`,[u.id,me?.id||0,!!me?.is_admin])}});
+ return{...pub(u),joined:u.created,comments:await q(`SELECT c.body,f.id AS file_id,f.name FROM comments c JOIN files f ON f.id=c.file_id JOIN users o ON o.id=f.user_id WHERE c.user_id=$1 AND ((NOT o.private_files AND NOT f.private) OR o.id=$2 OR $3::bool) ORDER BY c.created DESC`,[u.id,me?.id||0,!!me?.is_admin])}});
 async function target(req){admin(req);const u=await one('SELECT * FROM users WHERE id=$1',[+req.params.id|0]);if(!u||u.is_owner)fail('That account cannot be changed.');return u}
 route('delete','/api/users/:id',async req=>{await q('DELETE FROM users WHERE id=$1',[(await target(req)).id])});
 route('post','/api/users/:id/:act',async req=>{const u=await target(req),col={admin:'is_admin',verify:'verified'}[req.params.act]||fail('Unknown action.');await q(`UPDATE users SET ${col}=true WHERE id=$1`,[u.id])});
@@ -113,5 +143,10 @@ CREATE TABLE IF NOT EXISTS tos(version serial PRIMARY KEY,body text,created ${no
 CREATE TABLE IF NOT EXISTS files(id serial PRIMARY KEY,user_id int ${ref},cat text,name text,description text,tags text,filename text,size int,data bytea,clicks int DEFAULT 0,downloads int DEFAULT 0,created ${now});
 CREATE TABLE IF NOT EXISTS downloads(user_id int ${ref},file_id int ${fref},PRIMARY KEY(user_id,file_id));
 CREATE TABLE IF NOT EXISTS reviews(user_id int ${ref},file_id int ${fref},stars int,body text,created ${now},PRIMARY KEY(user_id,file_id));
-CREATE TABLE IF NOT EXISTS comments(id serial PRIMARY KEY,user_id int ${ref},file_id int ${fref},body text,created ${now});`)
+CREATE TABLE IF NOT EXISTS comments(id serial PRIMARY KEY,user_id int ${ref},file_id int ${fref},body text,created ${now});
+CREATE TABLE IF NOT EXISTS parts(id serial PRIMARY KEY,file_id int NOT NULL ${fref},filename text,size int,data bytea,created ${now});
+CREATE INDEX IF NOT EXISTS parts_file ON parts(file_id);
+ALTER TABLE files ADD COLUMN IF NOT EXISTS private bool NOT NULL DEFAULT false;
+ALTER TABLE files ADD COLUMN IF NOT EXISTS changed timestamptz;
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS edited bool NOT NULL DEFAULT false;`)
 .then(()=>app.listen(process.env.PORT||3000)).catch(e=>{console.error(e);process.exit(1)});
