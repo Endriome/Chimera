@@ -33,3 +33,11 @@ dialog{background:var(--card);color:var(--text);border:2px solid var(--or);borde
 .ico{width:1em;height:1em;vertical-align:-.12em}.art em{position:absolute;bottom:8px;left:10px;font:800 .72rem/1.6 system-ui;text-transform:uppercase;background:#0007;padding:0 8px;border-radius:6px}
 .big,.tiles span,.art>.ico{color:var(--or)}main h2{margin-top:30px}main .panel h2{margin-top:0}.steps b{font-size:2rem;color:var(--gr)}.steps h3{margin:4px 0}
 .card{box-shadow:0 10px 30px #0004}.art{background-image:repeating-linear-gradient(135deg,#ffffff0a 0 2px,transparent 2px 14px),linear-gradient(135deg,#f5a65b55,#5fbf7a22)}
+
+/* projects */
+.btn.plain{background:none;border:1px solid var(--line);color:var(--text)}label.btn{display:inline-block;color:#24170b}label.btn.plain{color:var(--text)}
+.badge.off{background:var(--line);color:var(--text)}.danger{color:#ff9a8c!important;border-color:#7a3b34!important}button:disabled{opacity:.4;cursor:not-allowed;translate:none!important;box-shadow:none!important}
+.fileline{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}.fileline>div{min-width:0;flex:1 1 200px}.fileline b{display:block;overflow-wrap:anywhere}
+.acts{display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center}.project .big{font-size:2.4rem;line-height:1}.project .grow{flex:1 1 220px;min-width:0}.project .name{font-weight:800;font-size:1.2rem;color:var(--text);overflow-wrap:anywhere}
+button.link{background:none;color:var(--or);padding:2px 6px;font-weight:500;font-size:.85rem}button.link:hover{box-shadow:none;translate:none;text-decoration:underline}.post>div{flex:1;min-width:0}
+@media(max-width:640px){header{position:static}}
